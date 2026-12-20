@@ -1,0 +1,20 @@
+{% extends "web/base.html" %}
+{% block title %}Cancel invoice - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Cancel invoice {{ invoice.number }}</h1>
+<div class="card form-narrow">
+  <div class="card-body">
+    <p>This will mark the invoice as cancelled and restore stock for all items.</p>
+    <form method="post">{% csrf_token %}
+      <div class="mb-3">
+        <label class="form-label" for="reason">Reason (optional)</label>
+        <input class="form-control" id="reason" name="reason" maxlength="200" placeholder="Wrong bill, customer return, etc.">
+      </div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-danger" type="submit">Cancel invoice</button>
+        <a class="btn btn-outline-secondary" href="{% url 'web:invoice_detail' invoice.pk %}">Back</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "web/base.html" %}
+{% block title %}Delete {{ label|lower }} · Inventory & Billing{% endblock %}
+{% block content %}
+<div class="card form-narrow">
+  <div class="card-body">
+    <h1 class="h4">Delete {{ label|lower }}?</h1>
+    <p>You are about to delete <strong>{{ object }}</strong>. This cannot be undone.</p>
+    <form method="post">{% csrf_token %}
+      <button class="btn btn-danger" type="submit">Delete {{ label|lower }}</button>
+      <a class="btn btn-outline-secondary" href="{% url back %}">Cancel</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

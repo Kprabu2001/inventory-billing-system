@@ -1,0 +1,52 @@
+{% extends "web/base.html" %}
+{% block title %}Products · Inventory & Billing{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Products</h1>
+  {% if user.is_staff %}<a class="btn btn-primary" href="{% url 'web:product_create' %}"><i class="bi bi-plus-lg me-1"></i>New product</a>{% endif %}
+</div>
+
+<form class="row g-2 mb-3" method="get">
+  <div class="col-md-5"><input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Search name, SKU or barcode" aria-label="Search products"></div>
+  <div class="col-md-3">
+    <select class="form-select" name="category" aria-label="Category">
+      <option value="">All categories</option>
+      {% for c in categories %}<option value="{{ c.id }}" {% if category == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2 d-flex align-items-center">
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="low_stock" value="1" id="low" {% if low_stock %}checked{% endif %}><label class="form-check-label" for="low">Low stock only</label></div>
+  </div>
+  <div class="col-md-2 d-flex gap-2"><button class="btn btn-outline-primary flex-fill" type="submit">Filter</button><a class="btn btn-outline-secondary" href="{% url 'web:product_list' %}">Clear</a></div>
+</form>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table mb-0 align-middle">
+      <thead><tr><th>Name</th><th>SKU</th><th>Category</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Stock</th>{% if user.is_staff %}<th></th>{% endif %}</tr></thead>
+      <tbody>
+      {% for p in page %}
+        <tr>
+          <td>{{ p.name }}{% if p.barcode %}<div class="small text-secondary">Barcode {{ p.barcode }}</div>{% endif %}</td>
+          <td>{{ p.sku }}</td>
+          <td>{{ p.category.name }}</td>
+          <td class="num">₹{{ p.purchase_price|floatformat:"2g" }}</td>
+          <td class="num">₹{{ p.selling_price|floatformat:"2g" }}</td>
+          <td class="num"><span class="badge text-bg-{% if p.stock == 0 %}danger{% elif p.stock <= p.min_stock %}warning{% else %}light border{% endif %}">{{ p.stock }}</span></td>
+          {% if user.is_staff %}
+          <td class="text-end text-nowrap">
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'web:stock_add' %}?product={{ p.id }}">Add stock</a>
+            <a class="btn btn-sm btn-outline-secondary" href="{% url 'web:product_edit' p.pk %}">Edit</a>
+            <a class="btn btn-sm btn-outline-danger" href="{% url 'web:product_delete' p.pk %}">Delete</a>
+          </td>
+          {% endif %}
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">No products match. {% if user.is_staff %}<a href="{% url 'web:product_create' %}">Add a product.</a>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "web/_pagination.html" %}
+{% endblock %}

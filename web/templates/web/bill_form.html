@@ -1,0 +1,214 @@
+{% extends "web/base.html" %}
+{% block title %}New bill - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">New bill</h1>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if not products %}
+  <div class="alert alert-warning">There are no products yet. {% if user.is_staff %}<a href="{% url 'web:product_create' %}">Add a product</a> first.{% else %}Ask an admin to add products.{% endif %}</div>
+{% else %}
+<form method="post" id="bill-form" novalidate>{% csrf_token %}
+  <div class="card mb-3">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-3">
+          <label class="form-label" for="{{ header.customer.id_for_label }}">Customer record</label>
+          {{ header.customer }}
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="{{ header.customer_name.id_for_label }}">Customer name <span class="text-secondary">(optional)</span></label>
+          {{ header.customer_name }}
+          {% for e in header.customer_name.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label" for="{{ header.payment_mode.id_for_label }}">Payment mode</label>
+          {{ header.payment_mode }}
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label" for="{{ header.discount_percent.id_for_label }}">Discount %</label>
+          {{ header.discount_percent }}
+          {% for e in header.discount_percent.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body border-bottom">
+      <label class="form-label" for="barcode-input">Barcode / SKU scan</label>
+      <div class="d-flex gap-2">
+        <input class="form-control" id="barcode-input" type="text" placeholder="Scan barcode or type SKU, then press Enter" autocomplete="off">
+        <button class="btn btn-outline-secondary" type="button" id="focus-scan">Focus scan</button>
+      </div>
+      <div class="form-text">Shortcuts: Enter in scan adds item, Alt+A add row, Ctrl+Enter save bill.</div>
+      <div class="small text-danger mt-1" id="scan-msg" hidden></div>
+    </div>
+    <div class="table-responsive">
+      <table class="table mb-0 align-middle" id="rows-table">
+        <thead><tr><th style="min-width:260px">Product</th><th style="width:130px">Quantity</th><th class="num" style="width:120px">GST %</th><th class="num" style="width:150px">Amount</th><th style="width:60px"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="card-footer bg-white"><button class="btn btn-outline-primary btn-sm" type="button" id="add-row"><i class="bi bi-plus-lg me-1"></i>Add product</button></div>
+  </div>
+
+  <div class="bill-totals mb-4">
+    <div class="d-flex justify-content-between py-1"><span>Subtotal</span><span class="num" id="t-sub">Rs 0.00</span></div>
+    <div class="d-flex justify-content-between py-1"><span>Discount</span><span class="num" id="t-disc">- Rs 0.00</span></div>
+    <div class="d-flex justify-content-between py-1"><span>GST (per item)</span><span class="num" id="t-gst">Rs 0.00</span></div>
+    <div class="small text-secondary mb-1" id="gst-breakup"></div>
+    <hr class="my-2">
+    <div class="d-flex justify-content-between grand"><span>Total</span><span class="num" id="t-total">Rs 0.00</span></div>
+  </div>
+
+  <button class="btn btn-primary" type="submit" id="save-bill">Create invoice</button>
+  <a class="btn btn-outline-secondary" href="{% url 'web:dashboard' %}">Cancel</a>
+</form>
+
+<template id="row-template">
+  <tr>
+    <td>
+      <select class="form-select" name="product" aria-label="Product"></select>
+      <div class="small text-danger mt-1 stock-warn" hidden></div>
+    </td>
+    <td><input class="form-control qty-input" type="number" name="quantity" min="1" max="100000" value="1" aria-label="Quantity"></td>
+    <td class="num gst-cell">-</td>
+    <td class="num line">-</td>
+    <td class="text-end"><button class="btn btn-sm btn-outline-danger remove" type="button" aria-label="Remove row"><i class="bi bi-x-lg"></i></button></td>
+  </tr>
+</template>
+{{ products|json_script:"products-data" }}
+{{ rows|json_script:"rows-data" }}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById("bill-form");
+  if (!form) return;
+  const products = JSON.parse(document.getElementById("products-data").textContent);
+  const initial = JSON.parse(document.getElementById("rows-data").textContent);
+  const byId = Object.fromEntries(products.map(p => [String(p.id), p]));
+  const byCode = {};
+  products.forEach(p => { if (p.barcode) byCode[p.barcode.toLowerCase()] = p; byCode[p.sku.toLowerCase()] = p; });
+  const tbody = document.getElementById("rows");
+  const template = document.getElementById("row-template");
+  const discount = form.querySelector('[name="discount_percent"]');
+  const scanInput = document.getElementById("barcode-input");
+  const scanMsg = document.getElementById("scan-msg");
+
+  const money = cents => "Rs " + (cents / 100).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+  function addRow(productId, quantity, focusQty) {
+    const tr = template.content.firstElementChild.cloneNode(true);
+    const select = tr.querySelector("select");
+    select.add(new Option("Choose a product", ""));
+    products.forEach(p => {
+      const option = new Option(`${p.name} (${p.sku}) - Rs ${p.price} - ${p.stock} in stock`, p.id);
+      if (p.stock === 0) option.disabled = true;
+      select.add(option);
+    });
+    if (productId) select.value = String(productId);
+    if (quantity) tr.querySelector("input").value = quantity;
+    tbody.appendChild(tr);
+    recalc();
+    if (focusQty) tr.querySelector(".qty-input").focus();
+    return tr;
+  }
+
+  function recalc() {
+    let subtotal = 0;
+    const lineData = [];
+    tbody.querySelectorAll("tr").forEach(tr => {
+      const product = byId[tr.querySelector("select").value];
+      const qty = parseInt(tr.querySelector("input").value, 10) || 0;
+      const warn = tr.querySelector(".stock-warn");
+      let line = 0;
+      if (product) line = Math.round(parseFloat(product.price) * 100) * qty;
+      tr.querySelector(".line").textContent = product ? money(line) : "-";
+      tr.querySelector(".gst-cell").textContent = product ? (parseFloat(product.gst) + "%") : "-";
+      warn.hidden = !(product && qty > product.stock);
+      if (!warn.hidden) warn.textContent = `Only ${product.stock} in stock.`;
+      subtotal += line;
+      if (product && qty > 0) lineData.push({line, gst: Math.round(parseFloat(product.gst) * 100)});
+    });
+    const discountCents = Math.round(subtotal * (parseFloat(discount.value) || 0) / 100);
+    let remaining = discountCents;
+    let gstCents = 0;
+    const gstBreakup = {};
+    lineData.forEach((item, idx) => {
+      let lineDiscount = 0;
+      if (subtotal > 0) {
+        lineDiscount = (idx < lineData.length - 1) ? Math.round(discountCents * item.line / subtotal) : remaining;
+      }
+      remaining -= lineDiscount;
+      const taxable = item.line - lineDiscount;
+      const lineGst = Math.round(taxable * item.gst / 10000);
+      gstCents += lineGst;
+      const key = (item.gst / 100).toFixed(2).replace(/\.00$/, "") + "%";
+      gstBreakup[key] = (gstBreakup[key] || 0) + lineGst;
+    });
+    document.getElementById("t-sub").textContent = money(subtotal);
+    document.getElementById("t-disc").textContent = "- " + money(discountCents);
+    document.getElementById("t-gst").textContent = money(gstCents);
+    document.getElementById("gst-breakup").textContent = Object.keys(gstBreakup).length ? "Breakup: " + Object.entries(gstBreakup).map(([k,v]) => `${k} = ${money(v)}`).join(", ") : "";
+    document.getElementById("t-total").textContent = money(subtotal - discountCents + gstCents);
+  }
+
+  function addOrIncrementProduct(product) {
+    const rows = Array.from(tbody.querySelectorAll("tr"));
+    for (const tr of rows) {
+      const select = tr.querySelector("select");
+      if (String(select.value) === String(product.id)) {
+        const qty = tr.querySelector(".qty-input");
+        qty.value = (parseInt(qty.value, 10) || 0) + 1;
+        recalc();
+        qty.focus();
+        return;
+      }
+    }
+    addRow(product.id, 1, true);
+  }
+
+  function handleScan() {
+    const code = scanInput.value.trim().toLowerCase();
+    if (!code) return;
+    const product = byCode[code];
+    if (!product) {
+      scanMsg.hidden = false;
+      scanMsg.textContent = `No product found for "${scanInput.value.trim()}".`;
+      return;
+    }
+    scanMsg.hidden = true;
+    scanMsg.textContent = "";
+    addOrIncrementProduct(product);
+    scanInput.value = "";
+    scanInput.focus();
+  }
+
+  document.getElementById("add-row").addEventListener("click", () => addRow());
+  tbody.addEventListener("input", recalc);
+  tbody.addEventListener("change", recalc);
+  tbody.addEventListener("click", e => {
+    const button = e.target.closest(".remove");
+    if (!button) return;
+    button.closest("tr").remove();
+    if (!tbody.children.length) addRow();
+    recalc();
+  });
+  discount.addEventListener("input", recalc);
+  scanInput.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); handleScan(); }
+  });
+  document.getElementById("focus-scan").addEventListener("click", () => scanInput.focus());
+  form.addEventListener("keydown", e => {
+    if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
+    if (e.altKey && (e.key === "a" || e.key === "A")) { e.preventDefault(); addRow(); }
+  });
+  form.addEventListener("submit", () => { document.getElementById("save-bill").disabled = true; });
+
+  if (initial.length) initial.forEach(r => addRow(r.product, r.quantity)); else addRow();
+  scanInput.focus();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "web/base.html" %}
+{% block title %}Invoices - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Invoices</h1>
+  <a class="btn btn-primary" href="{% url 'web:bill_create' %}"><i class="bi bi-receipt me-1"></i>New bill</a>
+</div>
+<form class="row g-2 mb-3 align-items-end" method="get">
+  <div class="col-md-3"><label class="form-label small mb-1" for="{{ filters.q.id_for_label }}">Invoice number</label>{{ filters.q }}</div>
+  <div class="col-md-2"><label class="form-label small mb-1" for="{{ filters.status.id_for_label }}">Status</label>{{ filters.status }}</div>
+  <div class="col-md-2"><label class="form-label small mb-1" for="{{ filters.date_from.id_for_label }}">From date</label>{{ filters.date_from }}</div>
+  <div class="col-md-2"><label class="form-label small mb-1" for="{{ filters.date_to.id_for_label }}">To date</label>{{ filters.date_to }}</div>
+  <div class="col-md-3 d-flex gap-2"><button class="btn btn-outline-primary flex-fill" type="submit">Filter</button><a class="btn btn-outline-secondary" href="{% url 'web:invoice_list' %}">Clear</a></div>
+  {% if filters.errors %}<div class="col-12 text-danger small">Check the filter values.</div>{% endif %}
+</form>
+<div class="card">
+  <div class="table-responsive">
+    <table class="table mb-0 align-middle">
+      <thead><tr><th>Number</th><th>Date</th><th>Customer</th><th>Payment</th><th class="num">Total</th><th>Status</th><th>Billed by</th></tr></thead>
+      <tbody>
+      {% for inv in page %}
+        <tr>
+          <td><a href="{% url 'web:invoice_detail' inv.pk %}">{{ inv.number }}</a></td>
+          <td class="text-nowrap">{{ inv.created_at|date:"d M Y, h:i A" }}</td>
+          <td>{{ inv.customer_name|default:"Walk-in" }}</td>
+          <td>{{ inv.get_payment_mode_display }}</td>
+          <td class="num fw-semibold">Rs {{ inv.total|floatformat:"2g" }}</td>
+          <td>{% if inv.status == "CANCELLED" %}<span class="badge text-bg-danger">Cancelled</span>{% else %}<span class="badge text-bg-success">Active</span>{% endif %}</td>
+          <td>{{ inv.created_by.username }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">No invoices found.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "web/_pagination.html" %}
+{% endblock %}

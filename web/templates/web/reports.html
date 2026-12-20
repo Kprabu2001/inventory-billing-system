@@ -1,0 +1,42 @@
+{% extends "web/base.html" %}
+{% block title %}Reports - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Reports</h1>
+  <a class="btn btn-outline-primary" href="?kind={{ kind }}&date_from={{ date_from }}&date_to={{ date_to }}&export=csv">Export CSV</a>
+</div>
+<form class="row g-2 mb-3 align-items-end" method="get">
+  <div class="col-md-3">
+    <label class="form-label small mb-1">Report</label>
+    <select class="form-select" name="kind">
+      <option value="daily" {% if kind == "daily" %}selected{% endif %}>Daily sales</option>
+      <option value="monthly" {% if kind == "monthly" %}selected{% endif %}>Monthly sales</option>
+      <option value="profit" {% if kind == "profit" %}selected{% endif %}>Profit by product</option>
+      <option value="valuation" {% if kind == "valuation" %}selected{% endif %}>Stock valuation</option>
+    </select>
+  </div>
+  <div class="col-md-3"><label class="form-label small mb-1">From</label><input class="form-control" type="date" name="date_from" value="{{ date_from }}"></div>
+  <div class="col-md-3"><label class="form-label small mb-1">To</label><input class="form-control" type="date" name="date_to" value="{{ date_to }}"></div>
+  <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Apply</button></div>
+</form>
+
+{% if kind == "daily" or kind == "monthly" %}
+<div class="card mb-3"><div class="card-body"><strong>Total:</strong> Rs {{ total|floatformat:"2g" }}</div></div>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+  <thead><tr><th>{{ kind|title }}</th><th class="num">Bills</th><th class="num">Total</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td>{{ r.label }}</td><td class="num">{{ r.bills }}</td><td class="num">Rs {{ r.total|floatformat:"2g" }}</td></tr>{% empty %}<tr><td colspan="3" class="text-center text-secondary py-4">No data.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% elif kind == "profit" %}
+<div class="card mb-3"><div class="card-body"><strong>Total profit:</strong> Rs {{ total|floatformat:"2g" }}</div></div>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+  <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Revenue</th><th class="num">Cost</th><th class="num">Profit</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td>{{ r.product }}</td><td class="num">{{ r.quantity }}</td><td class="num">Rs {{ r.revenue|floatformat:"2g" }}</td><td class="num">Rs {{ r.cost|floatformat:"2g" }}</td><td class="num">Rs {{ r.profit|floatformat:"2g" }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-secondary py-4">No data.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% else %}
+<div class="card mb-3"><div class="card-body"><strong>Stock value:</strong> Rs {{ valuation_total|floatformat:"2g" }}</div></div>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+  <thead><tr><th>Product</th><th>SKU</th><th class="num">Stock</th><th class="num">Purchase price</th><th class="num">Value</th></tr></thead>
+  <tbody>{% for r in valuation_rows %}<tr><td>{{ r.product }}</td><td>{{ r.sku }}</td><td class="num">{{ r.stock }}</td><td class="num">Rs {{ r.purchase_price|floatformat:"2g" }}</td><td class="num">Rs {{ r.value|floatformat:"2g" }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-secondary py-4">No products.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% endif %}
+{% endblock %}

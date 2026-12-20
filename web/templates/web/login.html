@@ -1,0 +1,37 @@
+{% extends "web/base.html" %}
+{% block title %}Log in · Inventory & Billing{% endblock %}
+{% block public %}
+<div class="auth">
+  <section class="auth-art">
+    <div class="fw-bold fs-5"><i class="bi bi-box-seam me-2"></i>Inventory & Billing</div>
+    <div>
+      <h2 class="mb-4">Run your store with stock and bills in one place.</h2>
+      <ul class="list-unstyled mb-0">
+        <li><i class="bi bi-check-circle-fill"></i>Fast billing with live totals, discount and GST</li>
+        <li><i class="bi bi-check-circle-fill"></i>Automatic stock updates on every sale</li>
+        <li><i class="bi bi-check-circle-fill"></i>Low-stock alerts and supplier purchase history</li>
+      </ul>
+    </div>
+    <div class="small" style="color:#7e9b94">&copy; Inventory & Billing System</div>
+  </section>
+  <section class="auth-form">
+    <div class="inner">
+      <h1 class="h3 mb-1">Welcome back</h1>
+      <p class="text-secondary mb-4">Log in to manage stock and make bills.</p>
+      <form method="post" novalidate>{% csrf_token %}
+        {% if form.non_field_errors %}<div class="alert alert-danger py-2"><i class="bi bi-exclamation-circle me-1"></i>{{ form.non_field_errors.0 }}</div>{% endif %}
+        <div class="mb-3">
+          <label class="form-label" for="{{ form.username.id_for_label }}">Username</label>
+          {{ form.username }}
+        </div>
+        <div class="mb-4">
+          <label class="form-label" for="{{ form.password.id_for_label }}">Password</label>
+          {{ form.password }}
+        </div>
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="btn btn-primary w-100 py-2" type="submit">Log in</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

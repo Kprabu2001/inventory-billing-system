@@ -1,0 +1,62 @@
+{% extends "web/base.html" %}
+{% block title %}{{ invoice.number }} - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 no-print">
+  <a href="{% url 'web:invoice_list' %}"><i class="bi bi-arrow-left me-1"></i>All invoices</a>
+  <div class="d-flex gap-2">
+    {% if user.is_staff and invoice.status == "ACTIVE" %}
+      <form method="post" action="{% url 'web:invoice_cancel' invoice.pk %}">{% csrf_token %}
+        <input type="hidden" name="reason" value="Cancelled from web">
+        <button class="btn btn-outline-danger" type="submit" onclick="return confirm('Cancel this invoice and restore stock?')">Cancel invoice</button>
+      </form>
+    {% endif %}
+    <button class="btn btn-outline-primary" type="button" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print</button>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body p-4">
+    <div class="d-flex justify-content-between flex-wrap gap-3 mb-4">
+      <div>
+        <h1 class="h3 mb-1">Invoice {{ invoice.number }}
+          {% if invoice.status == "CANCELLED" %}<span class="badge text-bg-danger ms-2">Cancelled</span>{% endif %}
+        </h1>
+        <div class="text-secondary">{{ invoice.created_at|date:"d M Y, h:i A" }}</div>
+        <div class="text-secondary small">Payment: {{ invoice.get_payment_mode_display }}</div>
+        {% if invoice.status == "CANCELLED" %}
+          <div class="text-danger small mt-1">Cancelled {{ invoice.cancelled_at|date:"d M Y, h:i A" }} by {{ invoice.cancelled_by.username|default:"-" }}{% if invoice.cancel_reason %}: {{ invoice.cancel_reason }}{% endif %}</div>
+        {% endif %}
+      </div>
+      <div class="text-sm-end">
+        <div class="text-secondary small">Billed to</div>
+        <div class="fw-semibold">{{ invoice.customer_name|default:"Walk-in customer" }}</div>
+        {% if invoice.customer and invoice.customer.phone %}<div class="text-secondary small">{{ invoice.customer.phone }}</div>{% endif %}
+        <div class="text-secondary small">Billed by {{ invoice.created_by.username }}</div>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table align-middle">
+        <thead><tr><th>Item</th><th class="num">Price</th><th class="num">Qty</th><th class="num">GST %</th><th class="num">GST</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+        {% for item in invoice.items.all %}
+          <tr>
+            <td>{{ item.product_name }}</td>
+            <td class="num">Rs {{ item.price|floatformat:"2g" }}</td>
+            <td class="num">{{ item.quantity }}</td>
+            <td class="num">{{ item.gst_percent|floatformat:"-2" }}%</td>
+            <td class="num">Rs {{ item.gst_amount|floatformat:"2g" }}</td>
+            <td class="num">Rs {{ item.line_total|floatformat:"2g" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="bill-totals">
+      <div class="d-flex justify-content-between py-1"><span>Subtotal</span><span class="num">Rs {{ invoice.subtotal|floatformat:"2g" }}</span></div>
+      <div class="d-flex justify-content-between py-1"><span>Discount ({{ invoice.discount_percent|floatformat:"-2" }}%)</span><span class="num">- Rs {{ invoice.discount_amount|floatformat:"2g" }}</span></div>
+      <div class="d-flex justify-content-between py-1"><span>GST</span><span class="num">Rs {{ invoice.gst_amount|floatformat:"2g" }}</span></div>
+      <hr class="my-2">
+      <div class="d-flex justify-content-between grand"><span>Total</span><span class="num">Rs {{ invoice.total|floatformat:"2g" }}</span></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

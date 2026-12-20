@@ -1,0 +1,32 @@
+{% extends "web/base.html" %}
+{% block title %}Customers - Inventory &amp; Billing{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Customers</h1>
+  {% if user.is_staff %}<a class="btn btn-primary" href="{% url 'web:customer_create' %}"><i class="bi bi-plus-lg me-1"></i>New customer</a>{% endif %}
+</div>
+<div class="card">
+  <div class="table-responsive">
+    <table class="table mb-0 align-middle">
+      <thead><tr><th>Name</th><th>Phone</th><th class="num">Invoices</th>{% if user.is_staff %}<th></th>{% endif %}</tr></thead>
+      <tbody>
+      {% for c in customers %}
+        <tr>
+          <td>{{ c.name }}</td>
+          <td>{{ c.phone|default:"-" }}</td>
+          <td class="num">{{ c.invoice_count }}</td>
+          {% if user.is_staff %}
+          <td class="text-end text-nowrap">
+            <a class="btn btn-sm btn-outline-secondary" href="{% url 'web:customer_edit' c.pk %}">Edit</a>
+            <a class="btn btn-sm btn-outline-danger" href="{% url 'web:customer_delete' c.pk %}">Delete</a>
+          </td>
+          {% endif %}
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-center text-secondary py-4">No customers yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
