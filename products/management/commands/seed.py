@@ -1,6 +1,7 @@
 import datetime
 import os
 import random
+import time
 import zlib
 from decimal import Decimal
 
@@ -146,11 +147,21 @@ PAYMENT_MODES = ["CASH", "CASH", "UPI", "UPI", "UPI", "CARD"]
 class Command(BaseCommand):
     help = "Creates the admin/staff users and realistic sample data (a general store with ~35 days of history)."
 
-    def handle(self, *args, **options):
-        with transaction.atomic():  # all or nothing, so a failed run never leaves half-made sample data behind
-            self._seed()
+    def add_arguments(self, parser):
+        parser.add_argument("--days", type=int, default=36,
+                            help="Days of sales history to create (default 36). Use a small number, e.g. 7, for a quick run.")
 
-    def _seed(self):
+    def handle(self, *args, **options):
+        self.started = time.monotonic()
+        with transaction.atomic():  # all or nothing, so a failed run never leaves half-made sample data behind
+            self._seed(max(1, options["days"]))
+
+    def log(self, message):
+        self.stdout.write(f"[{time.monotonic() - self.started:6.1f}s] {message}")
+        self.stdout.flush()
+
+    def _seed(self, days):
+        self.log("Connected. Seeding (every database call is a network round trip on a remote DB, so this can take a few minutes)...")
         password = os.environ.get("SEED_PASSWORD")
         if not password:
             raise CommandError("SEED_PASSWORD is not set. Add it to backend/.env (see .env.example) and run again.")
@@ -183,7 +194,7 @@ class Command(BaseCommand):
                 if created:
                     opening.append((product, stock, sup))
 
-        start = now - datetime.timedelta(days=36)
+        start = now - datetime.timedelta(days=days)
 
         def at(day_offset, hour=None, minute=None):
             base = (start + datetime.timedelta(days=day_offset)).replace(
@@ -201,11 +212,13 @@ class Command(BaseCommand):
         # Opening stock, bought in the first two days.
         for product, qty, sup in opening:
             purchase(product, qty, suppliers[sup], at(rng.choice([0, 1]), rng.randint(9, 12)), "Opening stock")
-        by_id = {p.id: (p, sup) for p, sup in products}
+        by_id = {p.id: p for p, _sup in products}
+        first_bill, bill_count = {}, 0
+        self.log(f"Catalog ready: {len(products)} products, {len(suppliers)} suppliers. Creating bills...")
         # Fast-moving products sell more often.
         weights = [3 if p.selling_price < 120 else 1 for p, _ in products]
 
-        for day in range(37):
+        for day in range(days + 1):
             date = (start + datetime.timedelta(days=day)).date()
             if date > now.date():
                 break
@@ -215,8 +228,7 @@ class Command(BaseCommand):
                 bills = min(bills, 4)
             # Weekly restock on Mondays for anything running low (except a few left low on purpose).
             if date.weekday() == 0 and day > 3:
-                for product, sup in products:
-                    product.refresh_from_db(fields=["stock"])
+                for product, sup in products:  # product.stock is tracked in memory, so no query is needed here
                     if product.stock <= product.min_stock * 2 and product.sku not in ("OS010", "BV010", "PC009"):
                         purchase(product, product.min_stock * rng.randint(3, 6), suppliers[sup],
                                  at(day, rng.randint(9, 11)), "Weekly restock")
@@ -229,29 +241,35 @@ class Command(BaseCommand):
                     if p.id in seen:
                         continue
                     seen.add(p.id)
-                    p.refresh_from_db(fields=["stock"])
                     if p.stock <= 0:
                         continue
                     cap = 12 if p.selling_price < 60 else 4
                     items.append({"product": p.id, "quantity": min(rng.randint(1, cap), p.stock)})
                 if not items:
                     continue
-                last_move = StockMovement.objects.order_by("-id").values_list("id", flat=True).first() or 0
                 customer = rng.choice(CUSTOMERS)
                 invoice = create_invoice(
                     users[rng.choice(["admin", "staff", "staff"])], items, customer_name=customer,
                     customer_phone=PHONES.get(customer, ""), payment_mode=rng.choice(PAYMENT_MODES),
                     discount_percent=Decimal(rng.choice([0, 0, 0, 0, 2, 5, 10])))  # GST comes from each product
-                Invoice.objects.filter(pk=invoice.pk).update(created_at=when)
-                StockMovement.objects.filter(id__gt=last_move).update(created_at=when)
-                if invoice.customer_id:  # a customer's "since" date is their first bill
-                    Customer.objects.filter(pk=invoice.customer_id, created_at__gt=when).update(created_at=when)
+                for item in items:  # keep the in-memory stock in step with the database
+                    by_id[item["product"]].stock -= item["quantity"]
+                StockMovement.objects.filter(reason="SALE", note=f"Sale {invoice.number}").update(created_at=when)
+                if invoice.customer_id and when < first_bill.get(invoice.customer_id, now):
+                    first_bill[invoice.customer_id] = when  # a customer's "since" date is their first bill
+                    Customer.objects.filter(pk=invoice.customer_id).update(created_at=when)
+                invoice_fields = {"created_at": when}
                 # A few older bills were cancelled (wrong bill / customer return), so those screens have data too.
                 if date < now.date() and rng.random() < 0.03:
                     cancelled_at = min(when + datetime.timedelta(minutes=rng.randint(5, 90)), now)
                     cancel_invoice(users["admin"], invoice, rng.choice(["Wrong bill", "Customer returned items", "Duplicate bill"]))
-                    Invoice.objects.filter(pk=invoice.pk).update(cancelled_at=cancelled_at)
+                    for item in items:
+                        by_id[item["product"]].stock += item["quantity"]
+                    invoice_fields["cancelled_at"] = cancelled_at
                     StockMovement.objects.filter(reason="RETURN", note=f"Return for {invoice.number}").update(created_at=cancelled_at)
+                Invoice.objects.filter(pk=invoice.pk).update(**invoice_fields)
+                bill_count += 1
+            self.log(f"Day {day + 1}/{days + 1} ({date}) done - {bill_count} bills so far")
 
         # A few stock adjustments (damage / expiry / count corrections) so that movement type shows up as well.
         for sku, qty, note in [("DA005", -2, "Expired - past best before date"), ("SN004", -1, "Packet damaged in storage"),
