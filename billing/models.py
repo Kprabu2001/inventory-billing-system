@@ -1,12 +1,22 @@
+import re
+
 from django.conf import settings
+from django.core.validators import RegexValidator
 from django.db import models
+
+phone_validator = RegexValidator(r"^\+?\d{10,15}$", "Enter a valid phone number (10 to 15 digits).")
+
+
+def clean_phone(value):
+    """Removes spaces, dashes and brackets so 98765 43210 and 9876543210 are the same customer."""
+    return re.sub(r"[\s\-()]", "", value or "")
 
 def money(**kw):
     return models.DecimalField(max_digits=12, decimal_places=2, **kw)
 
 class Customer(models.Model):
     name = models.CharField(max_length=150)
-    phone = models.CharField(max_length=20, unique=True, null=True, blank=True)
+    phone = models.CharField(max_length=20, unique=True, null=True, blank=True, validators=[phone_validator])
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

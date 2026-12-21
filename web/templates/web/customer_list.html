@@ -3,27 +3,31 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h3 mb-0">Customers</h1>
-  {% if user.is_staff %}<a class="btn btn-primary" href="{% url 'web:customer_create' %}"><i class="bi bi-plus-lg me-1"></i>New customer</a>{% endif %}
+  <a class="btn btn-primary" href="{% url 'web:customer_create' %}"><i class="bi bi-plus-lg me-1"></i>New customer</a>
 </div>
+<form class="row g-2 mb-3" method="get">
+  <div class="col-md-6"><input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Search name or phone" aria-label="Search customers"></div>
+  <div class="col-md-3 d-flex gap-2"><button class="btn btn-outline-primary" type="submit">Search</button><a class="btn btn-outline-secondary" href="{% url 'web:customer_list' %}">Clear</a></div>
+</form>
 <div class="card">
   <div class="table-responsive">
     <table class="table mb-0 align-middle">
-      <thead><tr><th>Name</th><th>Phone</th><th class="num">Invoices</th>{% if user.is_staff %}<th></th>{% endif %}</tr></thead>
+      <thead><tr><th>Name</th><th>Phone</th><th class="num">Invoices</th><th class="num">Total spent</th><th></th></tr></thead>
       <tbody>
       {% for c in customers %}
         <tr>
           <td>{{ c.name }}</td>
           <td>{{ c.phone|default:"-" }}</td>
           <td class="num">{{ c.invoice_count }}</td>
-          {% if user.is_staff %}
+          <td class="num">&#8377;{{ c.total_spent|default:0|floatformat:"2g" }}</td>
           <td class="text-end text-nowrap">
+            {% if c.phone %}<a class="btn btn-sm btn-outline-primary" href="{% url 'web:invoice_list' %}?q={{ c.phone }}">Bills</a>{% endif %}
             <a class="btn btn-sm btn-outline-secondary" href="{% url 'web:customer_edit' c.pk %}">Edit</a>
-            <a class="btn btn-sm btn-outline-danger" href="{% url 'web:customer_delete' c.pk %}">Delete</a>
+            {% if user.is_staff %}<a class="btn btn-sm btn-outline-danger" href="{% url 'web:customer_delete' c.pk %}">Delete</a>{% endif %}
           </td>
-          {% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="4" class="text-center text-secondary py-4">No customers yet.</td></tr>
+        <tr><td colspan="5" class="text-center text-secondary py-4">No customers yet. They are added automatically when you type a phone number on a bill, or use New customer.</td></tr>
       {% endfor %}
       </tbody>
     </table>

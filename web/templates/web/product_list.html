@@ -23,14 +23,14 @@
 <div class="card">
   <div class="table-responsive">
     <table class="table mb-0 align-middle">
-      <thead><tr><th>Name</th><th>SKU</th><th>Category</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Stock</th>{% if user.is_staff %}<th></th>{% endif %}</tr></thead>
+      <thead><tr><th>Name</th><th>SKU</th><th>Category</th>{% if user.is_staff %}<th class="num">Buy</th>{% endif %}<th class="num">Sell</th><th class="num">Stock</th>{% if user.is_staff %}<th></th>{% endif %}</tr></thead>
       <tbody>
       {% for p in page %}
         <tr>
           <td>{{ p.name }}{% if p.barcode %}<div class="small text-secondary">Barcode {{ p.barcode }}</div>{% endif %}</td>
           <td>{{ p.sku }}</td>
           <td>{{ p.category.name }}</td>
-          <td class="num">₹{{ p.purchase_price|floatformat:"2g" }}</td>
+          {% if user.is_staff %}<td class="num">₹{{ p.purchase_price|floatformat:"2g" }}</td>{% endif %}
           <td class="num">₹{{ p.selling_price|floatformat:"2g" }}</td>
           <td class="num"><span class="badge text-bg-{% if p.stock == 0 %}danger{% elif p.stock <= p.min_stock %}warning{% else %}light border{% endif %}">{{ p.stock }}</span></td>
           {% if user.is_staff %}
@@ -42,7 +42,7 @@
           {% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="7" class="text-center text-secondary py-4">No products match. {% if user.is_staff %}<a href="{% url 'web:product_create' %}">Add a product.</a>{% endif %}</td></tr>
+        <tr><td colspan="{% if user.is_staff %}7{% else %}5{% endif %}" class="text-center text-secondary py-4">No products match. {% if user.is_staff %}<a href="{% url 'web:product_create' %}">Add a product.</a>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

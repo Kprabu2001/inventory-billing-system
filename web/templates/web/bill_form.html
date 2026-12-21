@@ -6,13 +6,19 @@
 {% if not products %}
   <div class="alert alert-warning">There are no products yet. {% if user.is_staff %}<a href="{% url 'web:product_create' %}">Add a product</a> first.{% else %}Ask an admin to add products.{% endif %}</div>
 {% else %}
-<form method="post" id="bill-form" novalidate>{% csrf_token %}
+<form method="post" id="bill-form" novalidate data-lookup-url="{% url 'web:customer_lookup' %}">{% csrf_token %}
   <div class="card mb-3">
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-3">
           <label class="form-label" for="{{ header.customer.id_for_label }}">Customer record</label>
           {{ header.customer }}
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="{{ header.customer_phone.id_for_label }}">Customer phone <span class="text-secondary">(optional)</span></label>
+          {{ header.customer_phone }}
+          {% for e in header.customer_phone.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+          <div class="small text-success mt-1" id="customer-found" hidden></div>
         </div>
         <div class="col-md-3">
           <label class="form-label" for="{{ header.customer_name.id_for_label }}">Customer name <span class="text-secondary">(optional)</span></label>
@@ -206,6 +212,23 @@
     if (e.altKey && (e.key === "a" || e.key === "A")) { e.preventDefault(); addRow(); }
   });
   form.addEventListener("submit", () => { document.getElementById("save-bill").disabled = true; });
+
+  // Typing a known phone number fills in the customer name
+  const phoneInput = form.querySelector('[name="customer_phone"]');
+  const nameInput = form.querySelector('[name="customer_name"]');
+  const foundNote = document.getElementById("customer-found");
+  phoneInput.addEventListener("change", () => {
+    foundNote.hidden = true;
+    const value = phoneInput.value.trim();
+    if (value.replace(/\D/g, "").length < 10) return;
+    fetch(form.dataset.lookupUrl + "?phone=" + encodeURIComponent(value), {credentials: "same-origin"})
+      .then(r => r.json()).then(d => {
+        if (!d.found) return;
+        if (!nameInput.value.trim()) nameInput.value = d.name;
+        foundNote.textContent = "Existing customer: " + d.name;
+        foundNote.hidden = false;
+      }).catch(() => {});
+  });
 
   if (initial.length) initial.forEach(r => addRow(r.product, r.quantity)); else addRow();
   scanInput.focus();

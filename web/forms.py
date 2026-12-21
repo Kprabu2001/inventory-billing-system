@@ -3,7 +3,7 @@ from decimal import Decimal
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 
-from billing.models import Customer, Invoice
+from billing.models import Customer, Invoice, clean_phone, phone_validator
 from categories.models import Category
 from inventory.models import StockMovement
 from products.models import Product
@@ -118,13 +118,20 @@ class StockFilterForm(BootstrapMixin, forms.Form):
 
 class BillHeaderForm(BootstrapMixin, forms.Form):
     customer = forms.ModelChoiceField(Customer.objects.none(), required=False, empty_label="Walk-in / new customer")
-    customer_name = forms.CharField(max_length=150, required=False, label="Customer name (walk-in)")
+    customer_phone = forms.CharField(max_length=20, required=False, label="Customer phone")
+    customer_name = forms.CharField(max_length=150, required=False, label="Customer name")
     payment_mode = forms.ChoiceField(choices=Invoice.PAYMENT_CHOICES, initial=Invoice.PAYMENT_CASH, required=False)
     discount_percent = forms.DecimalField(min_value=0, max_value=100, max_digits=5, decimal_places=2, initial=0)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["customer"].queryset = Customer.objects.order_by("name")
+
+    def clean_customer_phone(self):
+        phone = clean_phone(self.cleaned_data["customer_phone"])
+        if phone:
+            phone_validator(phone)
+        return phone
 
     def clean(self):
         data = super().clean()
@@ -137,7 +144,7 @@ class BillHeaderForm(BootstrapMixin, forms.Form):
 
 
 class InvoiceFilterForm(BootstrapMixin, forms.Form):
-    q = forms.CharField(required=False, label="Invoice number")
+    q = forms.CharField(required=False, label="Invoice no., customer or phone")
     status = forms.ChoiceField(required=False, choices=[("", "All statuses"), ("ACTIVE", "Active"), ("CANCELLED", "Cancelled")])
     date_from = forms.DateField(required=False, widget=forms.DateInput(attrs={"type": "date"}))
     date_to = forms.DateField(required=False, widget=forms.DateInput(attrs={"type": "date"}))
@@ -147,6 +154,7 @@ class CustomerForm(BootstrapMixin, forms.ModelForm):
     class Meta:
         model = Customer
         fields = ["name", "phone"]
+        help_texts = {"phone": "10 to 15 digits. Typing it on a bill finds this customer."}
 
     def clean_phone(self):
-        return (self.cleaned_data.get("phone") or "").strip() or None
+        return clean_phone(self.cleaned_data.get("phone")) or None

@@ -11,8 +11,10 @@
     <select class="form-select" name="kind">
       <option value="daily" {% if kind == "daily" %}selected{% endif %}>Daily sales</option>
       <option value="monthly" {% if kind == "monthly" %}selected{% endif %}>Monthly sales</option>
+      {% if is_admin %}
       <option value="profit" {% if kind == "profit" %}selected{% endif %}>Profit by product</option>
       <option value="valuation" {% if kind == "valuation" %}selected{% endif %}>Stock valuation</option>
+      {% endif %}
     </select>
   </div>
   <div class="col-md-3"><label class="form-label small mb-1">From</label><input class="form-control" type="date" name="date_from" value="{{ date_from }}"></div>

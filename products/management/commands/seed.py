@@ -6,10 +6,11 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.utils import timezone
 
-from billing.models import Invoice
-from billing.services import create_invoice
+from billing.models import Customer, Invoice
+from billing.services import cancel_invoice, create_invoice
 from categories.models import Category
 from inventory.models import StockMovement
 from products.models import Product
@@ -129,11 +130,27 @@ CUSTOMERS = ["", "", "", "", "", "Ramesh Kumar", "Sunita Verma", "Amit Patel", "
              "Kavita Joshi", "Rajesh Singh", "Anita Desai", "Vikram Mehta", "Lakshmi Iyer", "Suresh Reddy",
              "Neha Kapoor", "Harpreet Kaur", "Deepak Choudhary", "Pooja Bansal", "Sanjay Gupta"]
 
+# GST rate per category (sample data; a few products override it in GST_OVERRIDES)
+GST_BY_CATEGORY = {
+    "Rice, Flour & Grains": 5, "Oil, Ghee & Spices": 5, "Dairy & Eggs": 5, "Snacks & Biscuits": 12,
+    "Beverages": 12, "Personal Care": 18, "Cleaning & Household": 18, "Stationery": 12, "Fruits & Vegetables": 0,
+}
+GST_OVERRIDES = {"OS005": 0, "DA001": 0, "DA002": 0, "DA005": 0, "DA006": 0, "DA007": 0, "GR009": 0, "GR010": 0,
+                 "BV001": 5, "BV002": 5, "BV003": 5, "BV004": 5, "BV008": 18}
+
+# Every named customer gets a (made-up) phone number, so the Customers page has people in it
+PHONES = {name: f"98{i:02d}{(i * 7919) % 1000000:06d}" for i, name in enumerate(sorted(set(CUSTOMERS) - {""}), start=10)}
+PAYMENT_MODES = ["CASH", "CASH", "UPI", "UPI", "UPI", "CARD"]
+
 
 class Command(BaseCommand):
     help = "Creates the admin/staff users and realistic sample data (a general store with ~35 days of history)."
 
     def handle(self, *args, **options):
+        with transaction.atomic():  # all or nothing, so a failed run never leaves half-made sample data behind
+            self._seed()
+
+    def _seed(self):
         password = os.environ.get("SEED_PASSWORD")
         if not password:
             raise CommandError("SEED_PASSWORD is not set. Add it to backend/.env (see .env.example) and run again.")
@@ -160,6 +177,7 @@ class Command(BaseCommand):
             for name, sku, buy, sell, stock, alert, sup in rows:
                 product, created = Product.objects.get_or_create(sku=sku, defaults=dict(
                     name=name, category=category, purchase_price=buy, selling_price=sell,
+                    gst_percent=GST_OVERRIDES.get(sku, GST_BY_CATEGORY[cat_name]),
                     stock=0, min_stock=alert, barcode=f"890{zlib.crc32(sku.encode()) % 10**10:010d}"))
                 products.append((product, sup))
                 if created:
@@ -219,13 +237,33 @@ class Command(BaseCommand):
                 if not items:
                     continue
                 last_move = StockMovement.objects.order_by("-id").values_list("id", flat=True).first() or 0
+                customer = rng.choice(CUSTOMERS)
                 invoice = create_invoice(
-                    users[rng.choice(["admin", "staff", "staff"])], items, customer_name=rng.choice(CUSTOMERS),
-                    discount_percent=Decimal(rng.choice([0, 0, 0, 0, 2, 5, 10])),
-                    gst_percent=Decimal(rng.choice([0, 5, 5, 12, 18])))
+                    users[rng.choice(["admin", "staff", "staff"])], items, customer_name=customer,
+                    customer_phone=PHONES.get(customer, ""), payment_mode=rng.choice(PAYMENT_MODES),
+                    discount_percent=Decimal(rng.choice([0, 0, 0, 0, 2, 5, 10])))  # GST comes from each product
                 Invoice.objects.filter(pk=invoice.pk).update(created_at=when)
                 StockMovement.objects.filter(id__gt=last_move).update(created_at=when)
+                if invoice.customer_id:  # a customer's "since" date is their first bill
+                    Customer.objects.filter(pk=invoice.customer_id, created_at__gt=when).update(created_at=when)
+                # A few older bills were cancelled (wrong bill / customer return), so those screens have data too.
+                if date < now.date() and rng.random() < 0.03:
+                    cancelled_at = min(when + datetime.timedelta(minutes=rng.randint(5, 90)), now)
+                    cancel_invoice(users["admin"], invoice, rng.choice(["Wrong bill", "Customer returned items", "Duplicate bill"]))
+                    Invoice.objects.filter(pk=invoice.pk).update(cancelled_at=cancelled_at)
+                    StockMovement.objects.filter(reason="RETURN", note=f"Return for {invoice.number}").update(created_at=cancelled_at)
+
+        # A few stock adjustments (damage / expiry / count corrections) so that movement type shows up as well.
+        for sku, qty, note in [("DA005", -2, "Expired - past best before date"), ("SN004", -1, "Packet damaged in storage"),
+                               ("BV005", -3, "Stock count correction")]:
+            product = Product.objects.get(sku=sku)
+            qty = -min(-qty, product.stock)
+            if qty:
+                when = now - datetime.timedelta(days=rng.randint(1, 10))
+                Product.objects.filter(pk=product.pk).update(stock=product.stock + qty)
+                m = StockMovement.objects.create(product=product, change=qty, reason="ADJUSTMENT", note=note, user=users["admin"])
+                StockMovement.objects.filter(pk=m.pk).update(created_at=when)
 
         self.stdout.write(self.style.SUCCESS(
             f"Sample data ready: {Category.objects.count()} categories, {Supplier.objects.count()} suppliers, "
-            f"{Product.objects.count()} products, {Invoice.objects.count()} invoices."))
+            f"{Product.objects.count()} products, {Customer.objects.count()} customers, {Invoice.objects.count()} invoices."))

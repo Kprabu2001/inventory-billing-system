@@ -78,7 +78,11 @@ class ApiBillingTests(APITestCase):
         self.assertEqual(self.rice.stock, 8)
 
         # cancel
-        self.auth(self.admin)  # any authenticated can call endpoint? our view allows; business may restrict
+        self.auth(self.staff)  # staff may not cancel
+        self.assertEqual(self.client.post(f"/api/invoices/{inv_id}/cancel/", {"reason": "x"}, format="json").status_code, 403)
+        self.rice.refresh_from_db()
+        self.assertEqual(self.rice.stock, 8)
+        self.auth(self.admin)
         cancel = self.client.post(f"/api/invoices/{inv_id}/cancel/", {"reason": "mistake"}, format="json")
         self.assertEqual(cancel.status_code, 200)
         inv = Invoice.objects.get(pk=inv_id)
@@ -121,3 +125,56 @@ class ApiBillingTests(APITestCase):
         row = [r for r in res.data if r["product"] == "Rice"][0]
         # revenue 200, cost based on snapshot 50*2=100, profit 100
         self.assertEqual(Decimal(row["profit"]), Decimal("100.00"))
+
+
+    def test_cost_data_is_admin_only_and_profit_counts_discount(self):
+        self.auth(self.staff)
+        self.client.post("/api/invoices/", {"discount_percent": "10", "items": [{"product": self.rice.id, "quantity": 2}]}, format="json")
+        for url in ["/api/reports/profit-by-product/", "/api/reports/stock-valuation/"]:
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.assertEqual(self.client.get("/api/reports/daily-sales/").status_code, 200)
+        self.assertNotIn("purchase_price", self.client.get("/api/products/").data["results"][0])
+        self.auth(self.admin)
+        self.assertIn("purchase_price", self.client.get("/api/products/").data["results"][0])
+        row = [r for r in self.client.get("/api/reports/profit-by-product/").data if r["product"] == "Rice"][0]
+        # revenue 200 - 10% discount = 180, cost 100 -> profit 80 (not 100)
+        self.assertEqual(Decimal(row["revenue"]), Decimal("180.00"))
+        self.assertEqual(Decimal(row["profit"]), Decimal("80.00"))
+
+
+class CustomerApiTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("admin", password="pw", is_staff=True)
+        self.staff = User.objects.create_user("staff", password="pw")
+        cat = Category.objects.create(name="Grocery")
+        self.rice = Product.objects.create(name="Rice", sku="R1", category=cat, purchase_price=Decimal("50.00"),
+                                           selling_price=Decimal("100.00"), stock=10)
+
+    def test_staff_can_add_a_customer_and_the_phone_is_cleaned(self):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post("/api/customers/", {"name": "Asha", "phone": "98765 43210"}, format="json")
+        self.assertEqual((response.status_code, response.data["phone"]), (201, "9876543210"))
+        self.assertEqual(self.client.post("/api/customers/", {"name": "X", "phone": "98765-43210"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/customers/", {"name": "X", "phone": "123"}, format="json").status_code, 400)
+
+    def test_phone_on_an_api_bill_creates_and_reuses_the_customer(self):
+        self.client.force_authenticate(self.staff)
+        body = {"items": [{"product": self.rice.id, "quantity": 1}], "customer_phone": "98765 43210"}
+        first = self.client.post("/api/invoices/", {**body, "customer_name": "Asha"}, format="json")
+        second = self.client.post("/api/invoices/", body, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(first.data["customer"], second.data["customer"])
+        self.assertEqual(second.data["customer_name"], "Asha")
+        bad = self.client.post("/api/invoices/", {**body, "customer_phone": "12"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(Invoice.objects.count(), 2)
+
+    def test_only_admin_deletes_and_never_a_customer_with_bills(self):
+        self.client.force_authenticate(self.staff)
+        body = {"items": [{"product": self.rice.id, "quantity": 1}], "customer_phone": "9876543210"}
+        used = self.client.post("/api/invoices/", body, format="json").data["customer"]
+        free = self.client.post("/api/customers/", {"name": "Ravi", "phone": "9123456789"}, format="json").data["id"]
+        self.assertEqual(self.client.delete(f"/api/customers/{free}/").status_code, 403)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.delete(f"/api/customers/{used}/").status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/customers/{free}/").status_code, 204)

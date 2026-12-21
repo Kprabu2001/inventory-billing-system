@@ -7,7 +7,7 @@ from django.shortcuts import redirect
 
 def is_admin(user):
     """Same rule as the API: admin = is_staff, everyone else logged in is staff (read only)."""
-    return user.is_staff or user.is_superuser
+    return user.is_staff
 
 
 def admin_required(view):

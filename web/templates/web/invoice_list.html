@@ -22,7 +22,7 @@
         <tr>
           <td><a href="{% url 'web:invoice_detail' inv.pk %}">{{ inv.number }}</a></td>
           <td class="text-nowrap">{{ inv.created_at|date:"d M Y, h:i A" }}</td>
-          <td>{{ inv.customer_name|default:"Walk-in" }}</td>
+          <td>{{ inv.customer_name|default:"Walk-in" }}{% if inv.customer and inv.customer.phone %}<div class="small text-secondary">{{ inv.customer.phone }}</div>{% endif %}</td>
           <td>{{ inv.get_payment_mode_display }}</td>
           <td class="num fw-semibold">Rs {{ inv.total|floatformat:"2g" }}</td>
           <td>{% if inv.status == "CANCELLED" %}<span class="badge text-bg-danger">Cancelled</span>{% else %}<span class="badge text-bg-success">Active</span>{% endif %}</td>

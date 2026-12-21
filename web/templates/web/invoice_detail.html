@@ -5,10 +5,7 @@
   <a href="{% url 'web:invoice_list' %}"><i class="bi bi-arrow-left me-1"></i>All invoices</a>
   <div class="d-flex gap-2">
     {% if user.is_staff and invoice.status == "ACTIVE" %}
-      <form method="post" action="{% url 'web:invoice_cancel' invoice.pk %}">{% csrf_token %}
-        <input type="hidden" name="reason" value="Cancelled from web">
-        <button class="btn btn-outline-danger" type="submit" onclick="return confirm('Cancel this invoice and restore stock?')">Cancel invoice</button>
-      </form>
+      <a class="btn btn-outline-danger" href="{% url 'web:invoice_cancel' invoice.pk %}">Cancel invoice</a>
     {% endif %}
     <button class="btn btn-outline-primary" type="button" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print</button>
   </div>

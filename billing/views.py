@@ -1,24 +1,42 @@
 import csv
 import datetime
 from decimal import Decimal
-from django.db.models import F, Sum
+from django.db.models import F, ProtectedError, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from accounts.permissions import AdminWriteOrReadOnly
 from inventory.models import StockMovement
 from products.models import Product
-from .models import Customer, Invoice, InvoiceItem
+from .models import Customer, Invoice, InvoiceItem, clean_phone
+from .services import profit_by_product
 from .serializers import CancelInvoiceSerializer, CustomerSerializer, InvoiceSerializer
 
 class CustomerViewSet(viewsets.ModelViewSet):
+    """Anyone logged in can add or fix a customer while billing; only an admin can delete one."""
     queryset = Customer.objects.all()
     serializer_class = CustomerSerializer
-    permission_classes = [AdminWriteOrReadOnly]
+
+    def get_permissions(self):
+        if self.action == "destroy":
+            return [AdminWriteOrReadOnly()]
+        return [IsAuthenticated()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if s := self.request.query_params.get("search"):
+            qs = qs.filter(Q(name__icontains=s) | Q(phone__icontains=clean_phone(s) or s))
+        return qs
+
+    def perform_destroy(self, instance):
+        try:
+            instance.delete()
+        except ProtectedError:
+            raise serializers.ValidationError({"detail": "Cannot delete: this customer has bills."})
 
 class InvoiceViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
                      mixins.RetrieveModelMixin, viewsets.GenericViewSet):
@@ -39,6 +57,12 @@ class InvoiceViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+
+    def get_permissions(self):
+        # Same rule as the web screens: anyone logged in can bill, only an admin can cancel.
+        if self.action == "cancel":
+            return [AdminWriteOrReadOnly()]
+        return super().get_permissions()
 
     @action(detail=True, methods=["post"], url_path="cancel")
     def cancel(self, request, pk=None):
@@ -86,10 +110,6 @@ def dashboard(request):
 def report_daily_sales(request):
     qs = _date_range(request)
     # group by local date string for sqlite/mysql simplicity
-    rows = {}
-    for inv in qs.values("created_at__date").annotate(total=Sum("total"), bills=Sum("id")*0):
-        pass
-    data = []
     # manual grouping for portability
     buckets = {}
     for created_at, total in qs.values_list("created_at", "total"):
@@ -122,26 +142,16 @@ def report_monthly_sales(request):
     return Response(data)
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])  # shows cost prices and margins
 def report_profit_by_product(request):
-    qs = _date_range(request)
-    items = InvoiceItem.objects.filter(invoice__in=qs)
-    buckets = {}
-    for name, qty, price, purchase, line in items.values_list("product_name", "quantity", "price", "purchase_price", "line_total"):
-        b = buckets.setdefault(name, {"product": name, "quantity": 0, "revenue": Decimal("0"), "cost": Decimal("0"), "profit": Decimal("0")})
-        b["quantity"] += qty
-        b["revenue"] += line
-        cost = purchase * qty
-        b["cost"] += cost
-        b["profit"] += (line - cost)
-    data = sorted(buckets.values(), key=lambda x: x["profit"], reverse=True)
+    data = profit_by_product(_date_range(request))
     if request.query_params.get("export") == "csv":
         return _csv_response("profit-by-product.csv", ["product", "quantity", "revenue", "cost", "profit"],
                              [[d["product"], d["quantity"], f'{d["revenue"]:.2f}', f'{d["cost"]:.2f}', f'{d["profit"]:.2f}'] for d in data])
     return Response(data)
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])  # shows cost prices
 def report_stock_valuation(request):
     products = Product.objects.all().order_by("name")
     data = []

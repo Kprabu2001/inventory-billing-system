@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from billing.models import Invoice
+from billing.models import Customer, Invoice
 from categories.models import Category
 from inventory.models import StockMovement
 from products.models import Product
@@ -43,6 +43,18 @@ class WebScreensTest(TestCase):
             self.assertRedirects(self.client.get(url), reverse("web:dashboard"))
         self.client.post(reverse("web:category_create"), {"name": "Nope"})
         self.assertFalse(Category.objects.filter(name="Nope").exists())
+
+    def test_staff_cannot_see_cost_data(self):
+        self.client.login(username="staff", password="pw")
+        self.assertNotContains(self.client.get(reverse("web:product_list")), ">Buy<")
+        self.assertNotContains(self.client.get(reverse("web:dashboard")), "stock value")
+        for kind in ("profit", "valuation"):  # falls back to the daily sales report
+            response = self.client.get(reverse("web:reports"), {"kind": kind})
+            self.assertEqual(response.context["kind"], "daily")
+            self.assertNotContains(response, "Profit by product")
+        self.client.login(username="admin", password="pw")
+        self.assertContains(self.client.get(reverse("web:product_list")), ">Buy<")
+        self.assertEqual(self.client.get(reverse("web:reports"), {"kind": "profit"}).context["kind"], "profit")
 
     def test_admin_creates_product_with_blank_barcode(self):
         self.client.login(username="admin", password="pw")
@@ -137,3 +149,87 @@ class PriceAndProfitTest(TestCase):
                                  discount_percent=Decimal("0"), gst_percent=Decimal("0"))
         Product.objects.filter(pk=product.pk).update(purchase_price=999)  # later price change
         self.assertEqual(invoice.items.get().purchase_price, Decimal("120"))
+
+
+class CustomersScreenTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user("admin", password="pw", is_staff=True, is_superuser=True)
+        cls.staff = User.objects.create_user("staff", password="pw")
+        cls.category = Category.objects.create(name="Grocery")
+        cls.rice = Product.objects.create(name="Rice 5kg", sku="R5", category=cls.category,
+                                          purchase_price=280, selling_price=340, stock=20)
+
+    def bill(self, **extra):
+        data = {"discount_percent": "0", "payment_mode": "CASH", "product": [self.rice.pk], "quantity": ["1"], **extra}
+        return self.client.post(reverse("web:bill_create"), data)
+
+    def test_a_bill_with_a_phone_creates_the_customer_and_shows_on_the_page(self):
+        self.client.login(username="staff", password="pw")
+        self.bill(customer_name="Asha", customer_phone="98765 43210")
+        customer = Customer.objects.get()
+        self.assertEqual((customer.name, customer.phone), ("Asha", "9876543210"))
+        self.assertEqual(Invoice.objects.get().customer, customer)
+        page = self.client.get(reverse("web:customer_list"))
+        self.assertContains(page, "Asha")
+        self.assertContains(page, "9876543210")
+
+    def test_the_same_phone_on_a_second_bill_reuses_the_customer(self):
+        self.client.login(username="staff", password="pw")
+        self.bill(customer_name="Asha", customer_phone="9876543210")
+        self.bill(customer_phone="98765-43210")  # no name typed: the saved name is used
+        self.assertEqual(Customer.objects.count(), 1)
+        self.assertEqual(Invoice.objects.filter(customer_name="Asha").count(), 2)
+        row = self.client.get(reverse("web:customer_list")).context["customers"][0]
+        self.assertEqual(row.invoice_count, 2)
+
+    def test_walk_in_bill_without_a_phone_creates_no_customer(self):
+        self.client.login(username="staff", password="pw")
+        self.bill(customer_name="Someone")
+        self.assertEqual(Customer.objects.count(), 0)
+
+    def test_bad_phone_on_a_bill_shows_an_error_and_saves_nothing(self):
+        self.client.login(username="staff", password="pw")
+        response = self.bill(customer_phone="123")
+        self.assertContains(response, "valid phone number")
+        self.assertEqual(Invoice.objects.count(), 0)
+
+    def test_staff_see_the_new_customer_button_and_can_add_customers(self):
+        self.client.login(username="staff", password="pw")
+        self.assertContains(self.client.get(reverse("web:customer_list")), "New customer")
+        response = self.client.post(reverse("web:customer_create"), {"name": "Ravi", "phone": "91234 56789"})
+        self.assertRedirects(response, reverse("web:customer_list"))
+        self.assertEqual(Customer.objects.get().phone, "9123456789")
+
+    def test_only_admin_can_delete(self):
+        customer = Customer.objects.create(name="Ravi", phone="9123456789")
+        self.client.login(username="staff", password="pw")
+        self.assertRedirects(self.client.get(reverse("web:customer_delete", args=[customer.pk])), reverse("web:dashboard"))
+        self.assertNotContains(self.client.get(reverse("web:customer_list")), "Delete")
+        self.client.login(username="admin", password="pw")
+        self.client.post(reverse("web:customer_delete", args=[customer.pk]))
+        self.assertFalse(Customer.objects.exists())
+
+    def test_search_and_lookup(self):
+        Customer.objects.create(name="Ravi", phone="9123456789")
+        Customer.objects.create(name="Asha", phone="9876543210")
+        self.client.login(username="staff", password="pw")
+        self.assertEqual(len(self.client.get(reverse("web:customer_list"), {"q": "ravi"}).context["customers"]), 1)
+        self.assertEqual(len(self.client.get(reverse("web:customer_list"), {"q": "98765"}).context["customers"]), 1)
+        self.assertEqual(self.client.get(reverse("web:customer_lookup"), {"phone": "98765 43210"}).json(),
+                         {"found": True, "name": "Asha"})
+        self.assertEqual(self.client.get(reverse("web:customer_lookup"), {"phone": "9000000000"}).json()["found"], False)
+
+    def test_cancelled_bills_do_not_count_for_the_customer(self):
+        self.client.login(username="admin", password="pw")
+        self.bill(customer_name="Asha", customer_phone="9876543210")
+        self.bill(customer_phone="9876543210")
+        self.client.post(reverse("web:invoice_cancel", args=[Invoice.objects.order_by("id").first().pk]), {"reason": "wrong"})
+        row = self.client.get(reverse("web:customer_list")).context["customers"][0]
+        self.assertEqual(row.invoice_count, 1)
+
+    def test_invoice_list_finds_bills_by_customer_phone(self):
+        self.client.login(username="staff", password="pw")
+        self.bill(customer_name="Asha", customer_phone="9876543210")
+        self.bill(customer_name="Walk")
+        self.assertEqual(len(self.client.get(reverse("web:invoice_list"), {"q": "98765"}).context["page"]), 1)

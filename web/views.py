@@ -7,20 +7,21 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import ProtectedError
+from django.http import JsonResponse
 from django.db.models import Count, F, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as ApiValidationError
 
-from billing.models import Customer, Invoice, InvoiceItem
-from billing.services import cancel_invoice, create_invoice
+from billing.models import Customer, Invoice, InvoiceItem, clean_phone
+from billing.services import cancel_invoice, create_invoice, profit_by_product
 from categories.models import Category
 from inventory.models import StockMovement
 from products.models import Product
 from suppliers.models import Supplier
 
-from .decorators import admin_required
+from .decorators import admin_required, is_admin
 from .forms import (AddStockForm, BillHeaderForm, CategoryForm, CustomerForm, InvoiceFilterForm, ProductForm,
                     StockFilterForm, SupplierForm)
 
@@ -86,7 +87,8 @@ def dashboard(request):
     context = {
         "total_products": Product.objects.count(),
         "total_stock": Product.objects.aggregate(n=Sum("stock"))["n"] or 0,
-        "stock_value": Product.objects.aggregate(n=Sum(F("stock") * F("purchase_price")))["n"] or 0,
+        "stock_value": (Product.objects.aggregate(n=Sum(F("stock") * F("purchase_price")))["n"] or 0)
+        if is_admin(request.user) else None,
         "todays_sales": today.aggregate(n=Sum("total"))["n"] or 0,
         "todays_bills": today.count(),
         "month_sales": month.aggregate(n=Sum("total"))["n"] or 0,
@@ -280,7 +282,9 @@ def invoice_list(request):
     if filters.is_valid():
         data = filters.cleaned_data
         if data["q"]:
-            invoices = invoices.filter(number__icontains=data["q"].strip())
+            q = data["q"].strip()
+            invoices = invoices.filter(Q(number__icontains=q) | Q(customer_name__icontains=q)
+                                       | Q(customer__phone__icontains=clean_phone(q) or q))
         if data["status"]:
             invoices = invoices.filter(status=data["status"])
         if data["date_from"]:
@@ -316,20 +320,32 @@ def invoice_cancel(request, pk):
 
 @login_required
 def customer_list(request):
-    customers = Customer.objects.annotate(invoice_count=Count("invoices"))
-    return render(request, "web/customer_list.html", {"customers": customers})
+    q = request.GET.get("q", "").strip()
+    active = Q(invoices__status="ACTIVE")  # cancelled bills do not count
+    customers = Customer.objects.annotate(invoice_count=Count("invoices", filter=active),
+                                          total_spent=Sum("invoices__total", filter=active)).order_by("name")
+    if q:
+        customers = customers.filter(Q(name__icontains=q) | Q(phone__icontains=clean_phone(q) or q))
+    return render(request, "web/customer_list.html", {"customers": customers, "q": q})
 
 
-@admin_required
+@login_required  # billing staff add customers while billing, so every logged-in user can
 def customer_create(request):
     return form_view(request, CustomerForm, "web/form.html", "New customer", "web:customer_list", saved="Customer added.")
 
 
-@admin_required
+@login_required
 def customer_edit(request, pk):
     customer = get_object_or_404(Customer, pk=pk)
     return form_view(request, CustomerForm, "web/form.html", f"Edit {customer.name}", "web:customer_list",
                      instance=customer, saved="Customer updated.")
+
+
+@login_required
+def customer_lookup(request):
+    """Used by the bill screen: finds a customer by phone number."""
+    customer = Customer.objects.filter(phone=clean_phone(request.GET.get("phone", ""))).first()
+    return JsonResponse({"found": bool(customer), "name": customer.name if customer else ""})
 
 
 @admin_required
@@ -363,22 +379,15 @@ def _report_rows(kind, date_from=None, date_to=None):
             b["total"] += total
         return sorted(buckets.values(), key=lambda x: x["label"])
     if kind == "profit":
-        buckets = {}
-        items = InvoiceItem.objects.filter(invoice__in=qs)
-        for name, qty, purchase, line in items.values_list("product_name", "quantity", "purchase_price", "line_total"):
-            b = buckets.setdefault(name, {"product": name, "quantity": 0, "revenue": Decimal("0"), "cost": Decimal("0"), "profit": Decimal("0")})
-            b["quantity"] += qty
-            b["revenue"] += line
-            b["cost"] += purchase * qty
-            b["profit"] = b["revenue"] - b["cost"]
-        return sorted(buckets.values(), key=lambda x: x["profit"], reverse=True)
+        return profit_by_product(qs)
     return []
 
 
 @login_required
 def reports(request):
     kind = request.GET.get("kind", "daily")
-    if kind not in ("daily", "monthly", "profit", "valuation"):
+    allowed = ("daily", "monthly", "profit", "valuation") if is_admin(request.user) else ("daily", "monthly")
+    if kind not in allowed:  # profit and valuation show cost prices: admin only
         kind = "daily"
     df = request.GET.get("date_from") or ""
     dt = request.GET.get("date_to") or ""
@@ -423,4 +432,5 @@ def reports(request):
 
     total = sum((r["total"] for r in rows), Decimal("0")) if kind in ("daily", "monthly") else sum((r["profit"] for r in rows), Decimal("0"))
     return render(request, "web/reports.html", {"kind": kind, "rows": rows, "date_from": df, "date_to": dt,
-                                                "total": total, "valuation_rows": valuation_rows, "valuation_total": valuation_total})
+                                                "total": total, "valuation_rows": valuation_rows, "valuation_total": valuation_total,
+                                                "is_admin": is_admin(request.user)})

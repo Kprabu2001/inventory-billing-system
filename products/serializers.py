@@ -9,6 +9,13 @@ class ProductSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = ["stock"]  # changes only through purchases and bills
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request is not None and not request.user.is_staff:
+            data.pop("purchase_price", None)  # cost price is for admins only
+        return data
+
     def validate_barcode(self, value):
         return value or None
 

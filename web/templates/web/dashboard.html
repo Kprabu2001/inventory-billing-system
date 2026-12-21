@@ -17,7 +17,7 @@
   </div></div></div>
   <div class="col-6 col-xl-3"><div class="card stat-card h-100"><div class="card-body">
     <div class="stat-icon ic-amber"><i class="bi bi-box-seam"></i></div>
-    <div class="stat">{{ total_products }}</div><div class="stat-label">Products &middot; {{ total_stock }} units &middot; ₹{{ stock_value|floatformat:"0g" }} stock value</div>
+    <div class="stat">{{ total_products }}</div><div class="stat-label">Products &middot; {{ total_stock }} units{% if user.is_staff %} &middot; ₹{{ stock_value|floatformat:"0g" }} stock value{% endif %}</div>
   </div></div></div>
   <div class="col-6 col-xl-3"><div class="card stat-card h-100"><div class="card-body">
     <div class="stat-icon ic-rose"><i class="bi bi-exclamation-triangle"></i></div>

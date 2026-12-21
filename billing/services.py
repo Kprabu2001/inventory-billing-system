@@ -1,16 +1,35 @@
 from decimal import ROUND_HALF_UP, Decimal
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from inventory.models import StockMovement
 from products.models import Product
-from .models import Invoice, InvoiceItem
+from .models import Customer, Invoice, InvoiceItem, clean_phone, phone_validator
 
 def round2(value):
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+def _link_customer(data):
+    """A bill with a phone number belongs to that customer; the customer record is created on first use.
+    Bills without a phone stay walk-in. Changes `data` in place."""
+    phone = clean_phone(data.pop("customer_phone", ""))
+    if phone:
+        try:
+            phone_validator(phone)
+        except DjangoValidationError as exc:
+            raise ValidationError({"customer_phone": exc.messages[0]})
+        name = (data.get("customer_name") or "").strip()
+        customer, _ = Customer.objects.get_or_create(phone=phone, defaults={"name": name or phone})
+        data["customer"] = customer
+    customer = data.get("customer")
+    if customer and not (data.get("customer_name") or "").strip():
+        data["customer_name"] = customer.name
+
+
 @transaction.atomic
 def create_invoice(user, items, **data):
+    _link_customer(data)
     wanted = {}
     for item in items:  # merge repeated products
         wanted[item["product"]] = wanted.get(item["product"], 0) + item["quantity"]
@@ -64,6 +83,22 @@ def create_invoice(user, items, **data):
     # update sale movement notes with number
     StockMovement.objects.filter(user=user, reason="SALE", note=f"Sale {invoice.id}").update(note=f"Sale {invoice.number}")
     return invoice
+
+def profit_by_product(invoices):
+    """Per-product revenue/cost/profit for the given invoices. Revenue is net of the invoice discount
+    (GST is tax collected for the government, so it is not revenue)."""
+    buckets = {}
+    rows = InvoiceItem.objects.filter(invoice__in=invoices).values_list(
+        "product_name", "quantity", "purchase_price", "line_total", "invoice__discount_percent")
+    for name, qty, purchase, line, discount_percent in rows:
+        revenue = line - round2(line * discount_percent / 100)
+        b = buckets.setdefault(name, {"product": name, "quantity": 0, "revenue": Decimal("0"),
+                                      "cost": Decimal("0"), "profit": Decimal("0")})
+        b["quantity"] += qty
+        b["revenue"] += revenue
+        b["cost"] += purchase * qty
+        b["profit"] = b["revenue"] - b["cost"]
+    return sorted(buckets.values(), key=lambda x: x["profit"], reverse=True)
 
 @transaction.atomic
 def cancel_invoice(user, invoice, reason=""):
