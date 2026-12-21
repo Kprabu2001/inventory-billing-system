@@ -83,7 +83,9 @@ SPECTACULAR_SETTINGS = {
 }
 USE_TZ = True
 TIME_ZONE = "Asia/Kolkata"
-STATIC_URL = "static/"
+# Static files configuration
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 LOGIN_URL = "web:login"
 LOGIN_REDIRECT_URL = "web:dashboard"
 LOGOUT_REDIRECT_URL = "web:login"
